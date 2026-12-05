@@ -4,4 +4,6 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = "ArchDroid"
-include(":app")
+include(":app", ":terminal-emulator", ":terminal-view")
+project(":terminal-emulator").projectDir = file("vendor/termux-app/terminal-emulator")
+project(":terminal-view").projectDir = file("vendor/termux-app/terminal-view")
