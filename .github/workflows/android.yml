@@ -12,6 +12,9 @@ on:
       - 'README.md'
       - '.github/workflows/android.yml'
       - 'scripts/**'
+      - 'docs/**'
+      - 'vendor/termux-app/**'
+      - '.gitmodules'
 
 permissions:
   contents: read
