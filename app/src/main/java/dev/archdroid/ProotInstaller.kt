@@ -99,7 +99,7 @@ object ProotInstaller {
         )
     }
 
-    fun environment(context: Context): Map<String, String> = mapOf(
+    fun environment(context: Context): Map<String, String> {\n        File(context.filesDir, "proot-tmp").mkdirs()\n        return mapOf(
         "HOME" to "/root",
         "USER" to "root",
         "LOGNAME" to "root",
