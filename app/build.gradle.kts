@@ -14,6 +14,8 @@ android {
         versionName = "0.1.0"
     }
     buildFeatures { compose = true }
+    // Rootfs is already gzip-compressed; avoid a second 800 MB compression pass.
+    androidResources { noCompress += "gz" }
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
 }
 dependencies {
