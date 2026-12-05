@@ -44,6 +44,11 @@ jobs:
           sha256sum /tmp/arch-rootfs.tar.gz | tee app/src/main/assets/rootfs.sha256
           printf 'source=%s\nbuilt_at=%s\n' "$URL" "$(date -u +%FT%TZ)" > app/src/main/assets/rootfs-manifest.txt
           mv /tmp/arch-rootfs.tar.gz app/src/main/assets/archlinuxarm-aarch64-latest.tar.gz
+          test -s app/src/main/assets/archlinuxarm-aarch64-latest.tar.gz
+          test -s app/src/main/assets/rootfs.sha256
+          gzip -t app/src/main/assets/archlinuxarm-aarch64-latest.tar.gz
+          echo "Verified bundled rootfs asset:"
+          ls -lh app/src/main/assets/archlinuxarm-aarch64-latest.tar.gz app/src/main/assets/rootfs.sha256
       - name: Fetch pinned Android AArch64 PRoot runtime
         shell: bash
         run: |
