@@ -296,13 +296,13 @@ private fun ArchDroidApp() {
                         key, color = Color(0xFFAAAAAA), fontSize = 12.sp,
                         modifier = Modifier.clickable {
                             when (key) {
-                                "ESC" -> session?.sendControl("\u001B")
-                                "TAB" -> session?.sendControl("\t")
-                                "CTRL-C" -> session?.interrupt()
-                                "↑" -> session?.sendControl("\u001B[A")
-                                "↓" -> session?.sendControl("\u001B[B")
-                                "←" -> session?.sendControl("\u001B[D")
-                                "→" -> session?.sendControl("\u001B[C")
+                                "ESC" -> ptySessions[selected]?.let { it.write(byteArrayOf(27), 0, 1) } ?: session?.sendControl("\u001B")
+                                "TAB" -> ptySessions[selected]?.let { it.write(byteArrayOf(9), 0, 1) } ?: session?.sendControl("\t")
+                                "CTRL-C" -> ptySessions[selected]?.let { it.write(byteArrayOf(3), 0, 1) } ?: session?.interrupt()
+                                "↑" -> ptySessions[selected]?.let { val b = "\u001B[A".toByteArray(); it.write(b, 0, b.size) } ?: session?.sendControl("\u001B[A")
+                                "↓" -> ptySessions[selected]?.let { val b = "\u001B[B".toByteArray(); it.write(b, 0, b.size) } ?: session?.sendControl("\u001B[B")
+                                "←" -> ptySessions[selected]?.let { val b = "\u001B[D".toByteArray(); it.write(b, 0, b.size) } ?: session?.sendControl("\u001B[D")
+                                "→" -> ptySessions[selected]?.let { val b = "\u001B[C".toByteArray(); it.write(b, 0, b.size) } ?: session?.sendControl("\u001B[C")
                             }
                         }.padding(horizontal = 5.dp, vertical = 5.dp)
                     )
