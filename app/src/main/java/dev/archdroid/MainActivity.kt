@@ -20,6 +20,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.launch
 
 private data class TerminalTab(val id: Int, val title: String)
 
@@ -33,19 +35,34 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun ArchDroidApp() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var tabs by remember { mutableStateOf(listOf(TerminalTab(1, "Session 1"))) }
     var selected by remember { mutableIntStateOf(1) }
     var nextId by remember { mutableIntStateOf(2) }
     var fontSize by remember { mutableFloatStateOf(14f) }
     var command by remember { mutableStateOf("") }
-    var output by remember { mutableStateOf("ArchDroid 0.1.0\nNative terminal UI initialized.\nLinux runtime is not installed yet.\n") }
     var showSettings by remember { mutableStateOf(false) }
+    var installRunning by remember { mutableStateOf(false) }
+    var installMessage by remember { mutableStateOf("") }
+    var installProgress by remember { mutableIntStateOf(0) }
+    var rootfsInstalled by remember { mutableStateOf(RootfsInstaller.isInstalled(context)) }
+    val sessions = remember { mutableStateMapOf<Int, ShellSession>() }
+    val session = sessions[selected]
+    val output by (session?.output ?: remember { kotlinx.coroutines.flow.MutableStateFlow("Starting shell…\n") }.asStateFlow()).collectAsState()
+
+    LaunchedEffect(Unit) {
+        sessions[1] = ShellSession(context.filesDir.absolutePath)
+    }
+    DisposableEffect(Unit) {
+        onDispose { sessions.values.forEach { it.close() }; sessions.clear() }
+    }
 
     MaterialTheme(colorScheme = darkColorScheme()) {
         Column(Modifier.fillMaxSize().background(Color(0xFF101318)).imePadding()) {
-            Row(Modifier.fillMaxWidth().background(Color(0xFF1B2028)).padding(horizontal = 8.dp, vertical = 6.dp),
+            Row(Modifier.fillMaxWidth().background(Color(0xFF1B2028)).padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     tabs.forEach { tab ->
                         TextButton(onClick = { selected = tab.id },
                             colors = ButtonDefaults.textButtonColors(contentColor = if (selected == tab.id) Color(0xFF8CC8FF) else Color.LightGray)) {
@@ -56,20 +73,60 @@ private fun ArchDroidApp() {
                 IconButton(onClick = {
                     val id = nextId++
                     tabs = tabs + TerminalTab(id, "Session $id")
+                    sessions[id] = ShellSession(context.filesDir.absolutePath)
                     selected = id
                 }) { Text("+", fontSize = 22.sp) }
                 IconButton(onClick = { showSettings = true }) { Text("⚙", fontSize = 19.sp) }
             }
+
+            if (!rootfsInstalled) {
+                Column(Modifier.fillMaxWidth().background(Color(0xFF252D38)).padding(12.dp)) {
+                    Text("Arch Linux ARM rootfs is bundled in this APK.", color = Color.White)
+                    Text("Install it into private app storage before using the Linux environment.", color = Color.LightGray, fontSize = 12.sp)
+                    Spacer(Modifier.height(8.dp))
+                    Button(enabled = !installRunning, onClick = {
+                        installRunning = true
+                        installMessage = "Preparing extraction…"
+                        scope.launch {
+                            val result = RootfsInstaller.install(context) { message, percent ->
+                                installMessage = message
+                                installProgress = percent
+                            }
+                            installMessage = result.message
+                            rootfsInstalled = result.installed
+                            installRunning = false
+                        }
+                    }) { Text(if (installRunning) "Installing…" else "Install Arch rootfs") }
+                    if (installRunning) LinearProgressIndicator(progress = { installProgress / 100f }, Modifier.fillMaxWidth())
+                    if (installMessage.isNotBlank()) Text(installMessage, color = Color(0xFFB9C7D8), fontSize = 12.sp)
+                }
+            } else {
+                Text("Arch rootfs installed · proot runtime integration pending", modifier = Modifier.fillMaxWidth()
+                    .background(Color(0xFF202832)).padding(horizontal = 12.dp, vertical = 5.dp),
+                    color = Color(0xFFFFD27A), fontSize = 11.sp)
+            }
+
             Box(Modifier.weight(1f).fillMaxWidth()
                 .pointerInput(Unit) { detectTransformGestures { _, _, zoom, _ -> fontSize = (fontSize * zoom).coerceIn(6f, 72f) } }
                 .padding(12.dp)) {
                 Text(output, color = Color(0xFFE0E6ED), fontSize = fontSize.sp, lineHeight = (fontSize * 1.35f).sp)
             }
-            Row(Modifier.fillMaxWidth().background(Color(0x22101010)).padding(horizontal = 4.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                listOf("ESC", "CTRL", "TAB", "↑", "↓", "←", "→").forEach { key ->
-                    TextButton(onClick = { output += "\n[$key]" }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
-                        Text(key, color = Color(0xFFB9C7D8), fontSize = 12.sp)
+
+            Row(Modifier.fillMaxWidth().background(Color(0xFF202832)).padding(horizontal = 2.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly) {
+                listOf("ESC", "TAB", "CTRL-C", "↑", "↓", "←", "→").forEach { key ->
+                    TextButton(onClick = {
+                        when (key) {
+                            "ESC" -> session?.sendControl("\u001B")
+                            "TAB" -> session?.sendControl("\t")
+                            "CTRL-C" -> session?.interrupt()
+                            "↑" -> session?.sendControl("\u001B[A")
+                            "↓" -> session?.sendControl("\u001B[B")
+                            "←" -> session?.sendControl("\u001B[D")
+                            "→" -> session?.sendControl("\u001B[C")
+                        }
+                    }, contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp)) {
+                        Text(key, color = Color(0xFFB9C7D8), fontSize = 11.sp)
                     }
                 }
             }
@@ -77,15 +134,21 @@ private fun ArchDroidApp() {
                 BasicTextField(value = command, onValueChange = { command = it }, modifier = Modifier.weight(1f).padding(10.dp),
                     textStyle = TextStyle(color = Color.White, fontSize = 15.sp),
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None),
-                    decorationBox = { inner -> Box { if (command.isEmpty()) Text("Command input (runtime pending)", color = Color.Gray); inner() } })
+                    decorationBox = { inner -> Box { if (command.isEmpty()) Text("Enter command", color = Color.Gray); inner() } })
                 Button(onClick = {
-                    if (command.isNotBlank()) {
-                        output += "\n$ $command\nNo shell backend connected yet.\n"
-                        command = ""
-                    }
-                }) { Text("Run") }
+                    session?.execute(command)
+                    command = ""
+                }, enabled = command.isNotBlank()) { Text("Run") }
+            }
+            Row(Modifier.fillMaxWidth().background(Color(0xFF171C23)), horizontalArrangement = Arrangement.End) {
+                TextButton(enabled = tabs.size > 1, onClick = {
+                    sessions.remove(selected)?.close()
+                    tabs = tabs.filterNot { it.id == selected }
+                    selected = tabs.first().id
+                }) { Text("Close tab", color = Color(0xFFFF9A9A)) }
             }
         }
+
         if (showSettings) {
             AlertDialog(onDismissRequest = { showSettings = false }, title = { Text("Terminal appearance") },
                 text = { Column { Text("Font size: ${fontSize.toInt()} sp"); Slider(value = fontSize, onValueChange = { fontSize = it }, valueRange = 6f..72f) } },
