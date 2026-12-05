@@ -37,6 +37,17 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
+private fun createArchSession(context: android.content.Context, useArch: Boolean): ShellSession {
+    val command = if (useArch) ProotInstaller.command(context) else listOf("/system/bin/sh")
+    val env = if (useArch) ProotInstaller.environment(context) else mapOf(
+        "HOME" to context.filesDir.absolutePath,
+        "TERM" to "xterm-256color",
+        "PATH" to "/system/bin:/system/xbin"
+    )
+    return ShellSession(context.filesDir.absolutePath, command, env)
+}
+
+@Composable
 private fun ArchDroidApp() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -50,6 +61,7 @@ private fun ArchDroidApp() {
     var installMessage by remember { mutableStateOf("") }
     var installProgress by remember { mutableIntStateOf(0) }
     var rootfsInstalled by remember { mutableStateOf(RootfsInstaller.isInstalled(context)) }
+    var prootInstalled by remember { mutableStateOf(ProotInstaller.isInstalled(context)) }
     val sessions = remember { mutableStateMapOf<Int, ShellSession>() }
     val session = sessions[selected]
     val fallbackOutput = remember { MutableStateFlow("Starting shell…\\n") }
@@ -57,7 +69,7 @@ private fun ArchDroidApp() {
     val output by outputFlow.collectAsState()
 
     LaunchedEffect(Unit) {
-        sessions[1] = ShellSession(context.filesDir.absolutePath)
+        sessions[1] = createArchSession(context, rootfsInstalled && prootInstalled)
     }
     DisposableEffect(Unit) {
         onDispose { sessions.values.forEach { it.close() }; sessions.clear() }
@@ -97,8 +109,17 @@ private fun ArchDroidApp() {
                                 installMessage = message
                                 installProgress = percent
                             }
-                            installMessage = result.message
                             rootfsInstalled = result.installed
+                            if (result.installed) {
+                                installMessage = "Installing PRoot runtime…"
+                                val runtime = ProotInstaller.install(context)
+                                prootInstalled = runtime.installed
+                                installMessage = if (runtime.installed) "Arch Linux ARM is ready" else runtime.message
+                            } else {
+                                installMessage = result.message
+                            }
+                            sessions.remove(selected)?.close()
+                            sessions[selected] = createArchSession(context, rootfsInstalled && prootInstalled)
                             installRunning = false
                         }
                     }) { Text(if (installRunning) "Installing…" else "Install Arch rootfs") }
@@ -106,9 +127,24 @@ private fun ArchDroidApp() {
                     if (installMessage.isNotBlank()) Text(installMessage, color = Color(0xFFB9C7D8), fontSize = 12.sp)
                 }
             } else {
-                Text("Arch rootfs installed · proot runtime integration pending", modifier = Modifier.fillMaxWidth()
-                    .background(Color(0xFF202832)).padding(horizontal = 12.dp, vertical = 5.dp),
-                    color = Color(0xFFFFD27A), fontSize = 11.sp)
+                Text(if (prootInstalled) "Arch Linux ARM · PRoot runtime" else "Arch rootfs installed · PRoot runtime missing",
+                    modifier = Modifier.fillMaxWidth().background(Color(0xFF202832)).padding(horizontal = 12.dp, vertical = 5.dp),
+                    color = if (prootInstalled) Color(0xFF8FD6A5) else Color(0xFFFFD27A), fontSize = 11.sp)
+                if (!prootInstalled) {
+                    Button(onClick = {
+                        installRunning = true
+                        scope.launch {
+                            val result = ProotInstaller.install(context)
+                            prootInstalled = result.installed
+                            installMessage = result.message
+                            sessions.remove(selected)?.close()
+                            sessions[selected] = createArchSession(context, rootfsInstalled && prootInstalled)
+                            installRunning = false
+                        }
+                    }, enabled = !installRunning, modifier = Modifier.padding(horizontal = 12.dp)) {
+                        Text("Install PRoot runtime")
+                    }
+                }
             }
 
             Box(Modifier.weight(1f).fillMaxWidth()
