@@ -58,7 +58,7 @@ object ProotInstaller {
                                         remaining -= n
                                     }
                                 }
-                                if (entry.mode and 0x49 != 0) {
+                                if ((entry.mode and 0x49) != 0) {
                                     try {
                                         Files.setPosixFilePermissions(target, setOf(
                                             PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE,
