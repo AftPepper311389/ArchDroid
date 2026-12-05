@@ -99,13 +99,16 @@ object ProotInstaller {
         )
     }
 
-    fun environment(context: Context): Map<String, String> {\n        File(context.filesDir, "proot-tmp").mkdirs()\n        return mapOf(
-        "HOME" to "/root",
-        "USER" to "root",
-        "LOGNAME" to "root",
-        "SHELL" to "/bin/bash",
-        "PATH" to "/usr/local/sbin:/usr/local/bin:/usr/bin:/usr/sbin:/bin:/sbin",
-        "TERM" to "xterm-256color",
-        "PROOT_TMP_DIR" to File(context.filesDir, "proot-tmp").absolutePath
-    )
+    fun environment(context: Context): Map<String, String> {
+        File(context.filesDir, "proot-tmp").mkdirs()
+        return mapOf(
+            "HOME" to "/root",
+            "USER" to "root",
+            "LOGNAME" to "root",
+            "SHELL" to "/bin/bash",
+            "PATH" to "/usr/local/sbin:/usr/local/bin:/usr/bin:/usr/sbin:/bin:/sbin",
+            "TERM" to "xterm-256color",
+            "PROOT_TMP_DIR" to File(context.filesDir, "proot-tmp").absolutePath
+        )
+    }
 }
