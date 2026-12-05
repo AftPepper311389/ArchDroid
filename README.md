@@ -10,10 +10,10 @@ The app bundles the official Arch Linux ARM AArch64 rootfs and a pinned Android 
 
 ## Implemented
 
-- Native Compose UI; no WebView and no Termux runtime.
+- Native Compose UI; no WebView and no Termux runtime.\n- Minimal terminal tab bar, black edge-to-edge terminal canvas, text-only shortcut strip, and single-line IME Enter command input.\n- User-selectable image, animated GIF, or looping video terminal background; the selected media URI is persisted with scoped read permission.
 - Multiple independent Arch shell sessions, one per tab.
 - Official Arch Linux ARM AArch64 rootfs download and detached GPG signature verification in CI.
-- First-run rootfs extraction with SHA-256 validation and staging directory.
+- First-run rootfs extraction with a complete compressed-asset SHA-256 pass, staging directory, detailed Logcat diagnostics (`ArchDroid.Rootfs`), safe path checks, deferred hardlink creation, and explicit skipping of device nodes/FIFOs that an unprivileged Android app cannot create. PRoot binds the host `/dev` at runtime.
 - PRoot 0.15 Android AArch64 runtime pinned to upstream commit `01f83b8841358450c78333d1b33ab30d4943bec4`; CI verifies the exact Git blob hash before bundling.
 - First-run extraction of PRoot and its loader into app-private storage.
 - Rootfs shell launched as `/bin/bash --login` with `/dev`, `/proc`, `/sys`, `/system` and `/storage` bind mappings.
@@ -23,7 +23,7 @@ The app bundles the official Arch Linux ARM AArch64 rootfs and a pinned Android 
 
 - PTY-backed terminal with full terminal resize, job control, signal delivery and complete VT100/xterm behavior.
 - Wireless ADB pairing/transport. ADB shell authorization does not grant root.
-- Background image/video/GIF layer and configurable foreground/background colors.
+- Configurable terminal foreground/background text colors and persistent custom shortcut-key editor.
 - Persistent customizable shortcut keys.
 - Runtime validation on physical devices and release signing.
 
