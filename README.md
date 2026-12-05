@@ -23,7 +23,7 @@ The app bundles the official Arch Linux ARM AArch64 rootfs and a pinned Android 
 
 - PTY-backed terminal with full terminal resize, job control, signal delivery and complete VT100/xterm behavior.
 - Wireless ADB pairing/transport. ADB shell authorization does not grant root.
-- Configurable terminal foreground/background text colors and persistent custom shortcut-key editor.
+- Persistent custom shortcut-key editor and configurable terminal foreground/background text colors are not implemented yet.
 - Persistent customizable shortcut keys.
 - Runtime validation on physical devices and release signing.
 
