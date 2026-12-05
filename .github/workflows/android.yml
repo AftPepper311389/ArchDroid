@@ -16,6 +16,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: archdroid-android-ci
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -40,6 +44,20 @@ jobs:
           sha256sum /tmp/arch-rootfs.tar.gz | tee app/src/main/assets/rootfs.sha256
           printf 'source=%s\nbuilt_at=%s\n' "$URL" "$(date -u +%FT%TZ)" > app/src/main/assets/rootfs-manifest.txt
           mv /tmp/arch-rootfs.tar.gz app/src/main/assets/archlinuxarm-aarch64-latest.tar.gz
+      - name: Fetch pinned Android AArch64 PRoot runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p app/src/main/assets
+          URL="https://raw.githubusercontent.com/green-green-avk/build-proot-android/01f83b8841358450c78333d1b33ab30d4943bec4/packages/proot-android-aarch64.tar.gz"
+          curl --fail --location --retry 4 --retry-all-errors "$URL" -o /tmp/proot-android-aarch64.tar.gz
+          expected="45158586e587e1adf9a75db687dfdb08baec83c5"
+          actual="$(git hash-object /tmp/proot-android-aarch64.tar.gz)"
+          test "$actual" = "$expected"
+          tar -tzf /tmp/proot-android-aarch64.tar.gz | grep -qx 'root/bin/proot'
+          tar -tzf /tmp/proot-android-aarch64.tar.gz | grep -q '^root/libexec/proot/'
+          cp /tmp/proot-android-aarch64.tar.gz app/src/main/assets/proot-android-aarch64.tar.gz
+          printf 'source=https://github.com/green-green-avk/build-proot-android\ncommit=01f83b8841358450c78333d1b33ab30d4943bec4\nversion=PRoot 0.15\n' > app/src/main/assets/proot-manifest.txt
       - name: Build debug APK
         run: gradle --no-daemon :app:assembleDebug
       - name: Upload APK
