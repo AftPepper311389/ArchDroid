@@ -97,7 +97,7 @@ private fun ArchDroidApp() {
                             installRunning = false
                         }
                     }) { Text(if (installRunning) "Installing…" else "Install Arch rootfs") }
-                    if (installRunning) LinearProgressIndicator(progress = { installProgress / 100f }, Modifier.fillMaxWidth())
+                    if (installRunning) LinearProgressIndicator(Modifier.fillMaxWidth())
                     if (installMessage.isNotBlank()) Text(installMessage, color = Color(0xFFB9C7D8), fontSize = 12.sp)
                 }
             } else {
