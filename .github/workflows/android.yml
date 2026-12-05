@@ -80,7 +80,7 @@ jobs:
           required = [
               "assets/archlinuxarm-aarch64-latest.tar",
               "assets/rootfs.sha256",
-              "assets/proot-android-aarch64.tar.gz",
+              "assets/proot-android-aarch64.tar",
           ]
           missing = [name for name in required if name not in names]
           print("APK:", apk)
