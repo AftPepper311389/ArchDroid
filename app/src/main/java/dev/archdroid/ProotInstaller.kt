@@ -24,7 +24,7 @@ object ProotInstaller {
         staging.deleteRecursively()
         if (!staging.mkdirs()) return@withContext Result(false, "Cannot create PRoot staging directory")
         try {
-            context.assets.open("proot-android-aarch64.tar.gz").use { raw ->
+            context.assets.open("proot-android-aarch64.tar").use { raw ->
                 GzipCompressorInputStream(BufferedInputStream(raw, 64 * 1024), true).use { gzip ->
                     TarArchiveInputStream(gzip).use { tar ->
                         while (true) {
