@@ -78,6 +78,8 @@ class ShellSession(
         startShell()
     }
 
+    fun appendSystemMessage(value: String) { append(value.trimEnd() + "\n") }
+
     private fun append(value: String) {
         _output.value = (_output.value + value).takeLast(120_000)
     }
