@@ -10,6 +10,8 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.viewinterop.AndroidView
+import com.termux.terminal.TerminalSession
+import com.termux.view.TerminalView
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
@@ -106,6 +108,8 @@ private fun ArchDroidApp() {
     var rootfsInstalled by remember { mutableStateOf(RootfsInstaller.isInstalled(context)) }
     var prootInstalled by remember { mutableStateOf(ProotInstaller.isInstalled(context)) }
     val sessions = remember { mutableStateMapOf<Int, ShellSession>() }
+    val ptySessions = remember { mutableStateMapOf<Int, TerminalSession>() }
+    val ptyClients = remember { mutableStateMapOf<Int, ArchTerminalClient>() }
     val session = sessions[selected]
     val fallbackOutput = remember { MutableStateFlow("[INFO] Starting ArchDroid…\n") }
     val outputFlow = session?.output ?: fallbackOutput.asStateFlow()
@@ -120,7 +124,8 @@ private fun ArchDroidApp() {
     fun runCommand() {
         val line = command
         if (line.isNotBlank()) {
-            session?.execute(line)
+            val pty = ptySessions[selected]
+            if (pty != null && pty.isRunning()) pty.write((line + "\n").toByteArray(Charsets.UTF_8)) else session?.execute(line)
             command = ""
         }
     }
@@ -145,6 +150,15 @@ private fun ArchDroidApp() {
                 sessions.values.forEach { it.close() }
                 sessions.keys.toList().forEach { id -> sessions[id] = createArchSession(context, true) }
                 terminalLog("[INFO] Arch Linux ARM is ready")
+                tabs.forEach { tab ->
+                    if (ptySessions[tab.id] == null) {
+                        val client = ArchTerminalClient()
+                        val argv = ProotInstaller.command(context)
+                        val env = ProotInstaller.environment(context).map { (k, v) -> "$k=$v" }.toTypedArray()
+                        ptyClients[tab.id] = client
+                        ptySessions[tab.id] = TerminalSession(argv.first(), context.filesDir.absolutePath, argv.drop(1).toTypedArray(), env, 2000, client)
+                    }
+                }
             } else {
                 terminalLog("[ERROR] Linux environment is not ready; inspect Logcat tag ArchDroid.Rootfs")
             }
@@ -159,7 +173,7 @@ private fun ArchDroidApp() {
     }
 
     DisposableEffect(Unit) {
-        onDispose { sessions.values.forEach { it.close() }; sessions.clear() }
+        onDispose { sessions.values.forEach { it.close() }; sessions.clear(); ptySessions.values.forEach { it.finishIfRunning() }; ptySessions.clear(); ptyClients.clear() }
     }
 
     MaterialTheme(colorScheme = darkColorScheme()) {
@@ -223,13 +237,34 @@ private fun ArchDroidApp() {
                         )
                     }
                 }
-                Text(
-                    AnsiParser.parse(output),
-                    color = Color(0xFFE0E0E0),
-                    fontSize = fontSize.sp,
-                    lineHeight = (fontSize * 1.3f).sp,
-                    modifier = Modifier.fillMaxSize().verticalScroll(terminalScroll).padding(horizontal = 3.dp, vertical = 2.dp)
-                )
+                val ptySession = ptySessions[selected]
+                if (ptySession != null) {
+                    AndroidView(
+                        factory = { viewContext ->
+                            TerminalView(viewContext, null).apply {
+                                setTerminalViewClient(ptyClients[selected] ?: ArchTerminalClient())
+                                setTextSize(fontSize.toInt())
+                                attachSession(ptySession)
+                            }
+                        },
+                        update = { view ->
+                            view.setTextSize(fontSize.toInt())
+                            if (view.mTermSession !== ptySession) {
+                                view.setTerminalViewClient(ptyClients[selected] ?: ArchTerminalClient())
+                                view.attachSession(ptySession)
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Text(
+                        AnsiParser.parse(output),
+                        color = Color(0xFFE0E0E0),
+                        fontSize = fontSize.sp,
+                        lineHeight = (fontSize * 1.3f).sp,
+                        modifier = Modifier.fillMaxSize().verticalScroll(terminalScroll).padding(horizontal = 3.dp, vertical = 2.dp)
+                    )
+                }
             }
 
             // Plain-text shortcut row; no button surfaces or opaque background.
