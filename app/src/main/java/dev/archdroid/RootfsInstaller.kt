@@ -1,9 +1,11 @@
 package dev.archdroid
 
 import android.content.Context
-import android.os.Build
+import android.os.StatFs
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream
 import java.io.BufferedInputStream
@@ -11,114 +13,197 @@ import java.io.File
 import java.io.FileOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.Paths
 import java.nio.file.attribute.PosixFilePermission
+import java.security.MessageDigest
 
+/**
+ * Extracts the official Arch ARM tarball in app-private storage.
+ *
+ * Android apps cannot mknod device files. This installer intentionally skips
+ * device nodes/FIFOs; PRoot binds the host /dev at runtime. No storage permission
+ * is required for filesDir.
+ */
 object RootfsInstaller {
+    private const val TAG = "ArchDroid.Rootfs"
+    private const val ARCHIVE = "archlinuxarm-aarch64-latest.tar.gz"
+    private const val CHECKSUM = "rootfs.sha256"
+
     data class Result(val installed: Boolean, val message: String)
 
-    fun isInstalled(context: Context): Boolean =
-        File(context.filesDir, "arch-rootfs/.archdroid-installed").isFile
+    fun isInstalled(context: Context): Boolean {
+        val root = File(context.filesDir, "arch-rootfs")
+        return File(root, ".archdroid-installed").isFile &&
+            File(root, "bin").exists() && File(root, "usr").exists()
+    }
 
     suspend fun install(context: Context, progress: (String, Int) -> Unit): Result =
         withContext(Dispatchers.IO) {
             val root = File(context.filesDir, "arch-rootfs")
-            val marker = File(root, ".archdroid-installed")
-            if (marker.isFile) return@withContext Result(true, "Arch rootfs already installed")
             val staging = File(context.filesDir, "arch-rootfs.installing")
-            staging.deleteRecursively()
-            if (!staging.mkdirs()) return@withContext Result(false, "Cannot create private install directory")
+            fun report(message: String, percent: Int = -1) {
+                Log.i(TAG, message)
+                runCatching { progress(message, percent) }
+            }
             try {
-                val asset = context.assets.open("archlinuxarm-aarch64-latest.tar.gz")
-                val total = context.assets.open("rootfs.sha256").bufferedReader().use { it.readLine()?.substringBefore(" ") }
-                val digest = java.security.MessageDigest.getInstance("SHA-256")
+                if (isInstalled(context)) {
+                    report("[INFO] Existing Arch rootfs marker and directories verified")
+                    return@withContext Result(true, "Arch rootfs already installed")
+                }
+
+                val assetNames = context.assets.list("")?.toSet().orEmpty()
+                report("[INFO] filesDir=${context.filesDir.absolutePath}")
+                report("[INFO] assets root contains archive=${ARCHIVE in assetNames}; checksum=${CHECKSUM in assetNames}")
+                if (ARCHIVE !in assetNames) error("APK asset missing: $ARCHIVE (check app/src/main/assets and CI packaging)")
+                if (CHECKSUM !in assetNames) error("APK asset missing: $CHECKSUM")
+
+                val stat = StatFs(context.filesDir.absolutePath)
+                val free = stat.availableBytes
+                report("[INFO] Available private storage: $free bytes")
+                staging.deleteRecursively()
+                if (!staging.mkdirs()) error("Cannot create staging directory: ${staging.absolutePath}")
+                report("[INFO] Staging directory: ${staging.absolutePath}")
+
+                val expected = context.assets.open(CHECKSUM).bufferedReader().use { it.readLine()?.trim()?.split(Regex("\\s+"))?.firstOrNull() }
+                    ?: error("Checksum file is empty")
+                if (!expected.matches(Regex("[0-9a-fA-F]{64}"))) error("Invalid SHA-256 in $CHECKSUM")
+
+                // Pass 1: hash the complete compressed asset, including the gzip trailer.
+                report("[INFO] Verifying bundled archive SHA-256")
+                val digest = MessageDigest.getInstance("SHA-256")
+                var archiveBytes = 0L
+                context.assets.open(ARCHIVE).use { input ->
+                    BufferedInputStream(input, 1024 * 1024).use { buffered ->
+                        val buffer = ByteArray(1024 * 1024)
+                        while (true) {
+                            val n = buffered.read(buffer)
+                            if (n < 0) break
+                            digest.update(buffer, 0, n)
+                            archiveBytes += n
+                        }
+                    }
+                }
+                val actual = digest.digest().joinToString("") { "%02x".format(it) }
+                report("[INFO] Archive bytes=$archiveBytes SHA-256=$actual")
+                if (!actual.equals(expected, ignoreCase = true)) {
+                    error("SHA-256 mismatch: expected=$expected actual=$actual")
+                }
+
+                // Pass 2: extract regular files, directories, symlinks and hardlinks.
+                // Device nodes/FIFOs cannot be created by an unprivileged Android app.
+                val hardLinks = mutableListOf<Pair<Path, Path>>()
                 var entries = 0
-                asset.use { raw ->
-                    DigestInputStream(BufferedInputStream(raw, 256 * 1024), digest).use { checked ->
-                        GzipCompressorInputStream(checked, true).use { gzip ->
-                            TarArchiveInputStream(gzip).use { tar ->
-                                while (true) {
-                                    val entry = tar.nextEntry ?: break
-                                    val relative = entry.name.trimStart('/')
-                                    val targetPath = staging.toPath().resolve(relative).normalize()
-                                    if (!targetPath.startsWith(staging.toPath())) continue
-                                    if (entry.isSymbolicLink) {
-                                        val parent = targetPath.parent ?: continue
-                                        Files.createDirectories(parent)
-                                        val rawLink = entry.linkName
-                                        val linkPath = if (rawLink.startsWith("/")) {
-                                            Paths.get(rawLink.removePrefix("/"))
-                                        } else parent.relativize(parent.resolve(rawLink).normalize())
-                                        val resolved = if (rawLink.startsWith("/")) staging.toPath().resolve(linkPath).normalize()
-                                                       else parent.resolve(rawLink).normalize()
-                                        if (!resolved.startsWith(staging.toPath())) continue
-                                        Files.deleteIfExists(targetPath)
-                                        val linkTarget = if (rawLink.startsWith("/")) parent.relativize(resolved) else Paths.get(rawLink)
-                                        Files.createSymbolicLink(targetPath, linkTarget)
-                                    } else if (entry.isDirectory) {
-                                        Files.createDirectories(targetPath)
-                                    } else if (entry.isFile) {
-                                        Files.createDirectories(targetPath.parent)
-                                        FileOutputStream(targetPath.toFile()).use { out ->
-                                            val buffer = ByteArray(128 * 1024)
+                var regularFiles = 0
+                var skippedSpecial = 0
+                report("[INFO] Starting tar extraction (device nodes/FIFOs are skipped; PRoot binds host /dev)")
+                context.assets.open(ARCHIVE).use { raw ->
+                    GzipCompressorInputStream(BufferedInputStream(raw, 1024 * 1024), true).use { gzip ->
+                        TarArchiveInputStream(gzip).use { tar ->
+                            while (true) {
+                                val entry = tar.nextTarEntry ?: break
+                                val name = entry.name.removePrefix("./").trimStart('/')
+                                if (name.isBlank()) continue
+                                val target = safeResolve(staging.toPath(), name)
+                                when {
+                                    entry.isDirectory -> Files.createDirectories(target)
+                                    entry.isSymbolicLink -> createSafeSymlink(staging.toPath(), target, entry.linkName)
+                                    entry.isLink -> {
+                                        val link = safeResolve(staging.toPath(), entry.linkName.removePrefix("./").trimStart('/'))
+                                        Files.createDirectories(target.parent)
+                                        hardLinks += target to link
+                                    }
+                                    entry.isFile -> {
+                                        Files.createDirectories(target.parent)
+                                        FileOutputStream(target.toFile()).use { out ->
+                                            val buffer = ByteArray(256 * 1024)
                                             var remaining = entry.size
                                             while (remaining > 0) {
-                                                val count = tar.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
-                                                if (count < 0) error("Unexpected end of archive at ${entry.name}")
-                                                out.write(buffer, 0, count)
-                                                remaining -= count
+                                                val n = tar.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+                                                if (n < 0) error("Unexpected EOF while extracting ${entry.name}; remaining=$remaining")
+                                                out.write(buffer, 0, n)
+                                                remaining -= n
                                             }
                                         }
-                                        try {
-                                            val permissions = mutableSetOf<PosixFilePermission>()
-                                            val mode = entry.mode
-                                            if (mode and 0x100 != 0) permissions.add(PosixFilePermission.OWNER_READ)
-                                            if (mode and 0x80 != 0) permissions.add(PosixFilePermission.OWNER_WRITE)
-                                            if (mode and 0x40 != 0) permissions.add(PosixFilePermission.OWNER_EXECUTE)
-                                            if (mode and 0x20 != 0) permissions.add(PosixFilePermission.GROUP_READ)
-                                            if (mode and 0x8 != 0) permissions.add(PosixFilePermission.GROUP_EXECUTE)
-                                            if (mode and 0x4 != 0) permissions.add(PosixFilePermission.OTHERS_READ)
-                                            if (mode and 0x1 != 0) permissions.add(PosixFilePermission.OTHERS_EXECUTE)
-                                            Files.setPosixFilePermissions(targetPath, permissions)
-                                        } catch (_: Exception) { }
-                                    } else if (entry.isLink) {
-                                        val linkTarget = staging.toPath().resolve(entry.linkName).normalize()
-                                        if (linkTarget.startsWith(staging.toPath())) {
-                                            Files.createDirectories(targetPath.parent)
-                                            try { Files.createLink(targetPath, linkTarget) } catch (_: Exception) { }
-                                        }
+                                        applyMode(target, entry.mode)
+                                        regularFiles++
                                     }
-                                    entries++
-                                    if (entries % 300 == 0) progress("Extracting: ${entry.name}", (entries % 9000) * 100 / 9000)
+                                    else -> {
+                                        // Character/block devices and FIFOs are supplied by bind-mounted /dev.
+                                        skippedSpecial++
+                                        report("[WARN] Skipping unsupported special tar entry: ${entry.name} type=${entry.linkFlag}")
+                                    }
+                                }
+                                entries++
+                                if (entries % 500 == 0) {
+                                    val percent = if (entries < 9000) (entries * 100 / 9000).coerceIn(1, 95) else 95
+                                    report("[INFO] Extracted entries=$entries files=$regularFiles skippedSpecial=$skippedSpecial last=${entry.name}", percent)
                                 }
                             }
                         }
                     }
                 }
-                val actual = digest.digest().joinToString("") { "%02x".format(it) }
-                if (total != null && !actual.equals(total, true)) error("Rootfs SHA-256 mismatch")
-                File(staging, ".archdroid-installed").writeText("sha256=$actual\n")
-                if (root.exists()) root.deleteRecursively()
-                if (!staging.renameTo(root)) error("Could not finalize rootfs installation")
-                progress("Arch rootfs installed", 100)
-                Result(true, "Arch Linux ARM rootfs installed and checksum verified")
+
+                // Resolve hardlinks after all regular targets exist (some archives link forward).
+                hardLinks.forEach { (link, target) ->
+                    if (!Files.exists(target)) {
+                        report("[WARN] Hardlink target missing; skipped: $link -> $target")
+                    } else {
+                        Files.createDirectories(link.parent)
+                        Files.deleteIfExists(link)
+                        try { Files.createLink(link, target) }
+                        catch (t: Throwable) { report("[WARN] Hardlink fallback copy: ${t.message}"); Files.copy(target, link) }
+                    }
+                }
+
+                if (!File(staging, "bin").exists() || !File(staging, "usr").exists()) {
+                    error("Extraction finished but expected rootfs directories (bin/, usr/) are missing")
+                }
+                File(staging, ".archdroid-installed").writeText("sha256=$actual\nentries=$entries\n")
+                if (root.exists() && !root.deleteRecursively()) error("Could not remove incomplete previous rootfs")
+                if (!staging.renameTo(root)) error("Could not atomically finalize rootfs: ${staging.absolutePath}")
+                report("[INFO] Extraction complete: entries=$entries files=$regularFiles skippedSpecial=$skippedSpecial", 100)
+                Result(true, "Arch Linux ARM rootfs installed; SHA-256 verified")
             } catch (t: Throwable) {
+                Log.e(TAG, "Rootfs installation failed", t)
                 staging.deleteRecursively()
-                Result(false, "Rootfs installation failed: ${t.message ?: t.javaClass.simpleName}")
+                val detail = "${t.javaClass.simpleName}: ${t.message ?: "no message"}"
+                report("[ERROR] Rootfs installation failed: $detail")
+                Result(false, detail)
             }
         }
 
-    private class DigestInputStream(input: java.io.InputStream, private val digest: java.security.MessageDigest) :
-        java.io.FilterInputStream(input) {
-        override fun read(): Int {
-            val value = super.read()
-            if (value >= 0) digest.update(value.toByte())
-            return value
+    private fun safeResolve(root: Path, relative: String): Path {
+        val target = root.resolve(relative).normalize()
+        require(target.startsWith(root.normalize())) { "Archive path escapes staging directory: $relative" }
+        return target
+    }
+
+    private fun createSafeSymlink(root: Path, target: Path, rawLink: String) {
+        Files.createDirectories(target.parent)
+        val linkPath = java.nio.file.Paths.get(rawLink)
+        val resolved = if (linkPath.isAbsolute) {
+            safeResolve(root, rawLink.removePrefix("/"))
+        } else {
+            target.parent.resolve(linkPath).normalize().also {
+                require(it.startsWith(root.normalize())) { "Symlink escapes staging directory: $target -> $rawLink" }
+            }
         }
-        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-            val count = super.read(buffer, offset, length)
-            if (count > 0) digest.update(buffer, offset, count)
-            return count
-        }
+        val storedLink = target.parent.relativize(resolved)
+        Files.deleteIfExists(target)
+        Files.createSymbolicLink(target, storedLink)
+    }
+
+    private fun applyMode(path: Path, mode: Int) {
+        val perms = mutableSetOf<PosixFilePermission>()
+        if (mode and 0x100 != 0) perms += PosixFilePermission.OWNER_READ
+        if (mode and 0x80 != 0) perms += PosixFilePermission.OWNER_WRITE
+        if (mode and 0x40 != 0) perms += PosixFilePermission.OWNER_EXECUTE
+        if (mode and 0x20 != 0) perms += PosixFilePermission.GROUP_READ
+        if (mode and 0x10 != 0) perms += PosixFilePermission.GROUP_WRITE
+        if (mode and 0x8 != 0) perms += PosixFilePermission.GROUP_EXECUTE
+        if (mode and 0x4 != 0) perms += PosixFilePermission.OTHERS_READ
+        if (mode and 0x2 != 0) perms += PosixFilePermission.OTHERS_WRITE
+        if (mode and 0x1 != 0) perms += PosixFilePermission.OTHERS_EXECUTE
+        runCatching { Files.setPosixFilePermissions(path, perms) }
+            .onFailure { Log.w(TAG, "Could not apply mode on $path: ${it.message}") }
     }
 }
