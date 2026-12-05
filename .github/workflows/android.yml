@@ -72,10 +72,25 @@ jobs:
           set -euo pipefail
           APK="$(find app/build/outputs/apk/debug -maxdepth 1 -name "*.apk" -print -quit)"
           test -n "$APK"
-          unzip -l "$APK" | grep -F "assets/archlinuxarm-aarch64-latest.tar.gz"
-          unzip -l "$APK" | grep -F "assets/rootfs.sha256"
-          unzip -l "$APK" | grep -F "assets/proot-android-aarch64.tar.gz"
-          echo "Verified packaged APK: $APK"
+          python3 - "$APK" <<'PY'
+          import sys, zipfile
+          apk = sys.argv[1]
+          with zipfile.ZipFile(apk) as z:
+              names = set(z.namelist())
+          required = [
+              "assets/archlinuxarm-aarch64-latest.tar.gz",
+              "assets/rootfs.sha256",
+              "assets/proot-android-aarch64.tar.gz",
+          ]
+          missing = [name for name in required if name not in names]
+          print("APK:", apk)
+          print("Required bundled assets:")
+          for name in required:
+              print(("MISSING " if name in missing else "OK      ") + name)
+          if missing:
+              print("Nearby APK entries:", [n for n in names if "arch" in n.lower() or "rootfs" in n.lower() or "proot" in n.lower()][:50])
+              raise SystemExit(1)
+          PY
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
