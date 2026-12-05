@@ -78,7 +78,7 @@ jobs:
           with zipfile.ZipFile(apk) as z:
               names = set(z.namelist())
           required = [
-              "assets/archlinuxarm-aarch64-latest.tar.gz",
+              "assets/archlinuxarm-aarch64-latest.tar",
               "assets/rootfs.sha256",
               "assets/proot-android-aarch64.tar.gz",
           ]
