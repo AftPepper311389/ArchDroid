@@ -1,9 +1,15 @@
 package dev.archdroid
 
 import android.os.Bundle
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
@@ -25,6 +31,14 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
+import coil.ImageLoader
+import coil.compose.AsyncImage
+import coil.decode.GifDecoder
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
+import androidx.media3.ui.AspectRatioFrameLayout
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -59,6 +73,35 @@ private fun ArchDroidApp() {
     var fontSize by remember { mutableFloatStateOf(14f) }
     var command by remember { mutableStateOf("") }
     var showSettings by remember { mutableStateOf(false) }
+    val preferences = remember { context.getSharedPreferences("archdroid-ui", android.content.Context.MODE_PRIVATE) }
+    var backgroundUri by remember { mutableStateOf(preferences.getString("background_uri", null)?.let(Uri::parse)) }
+    val backgroundPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            backgroundUri = uri
+            preferences.edit().putString("background_uri", uri.toString()).apply()
+        }
+    }
+    val gifImageLoader = remember(context) {
+        ImageLoader.Builder(context).components { add(GifDecoder.Factory()) }.build()
+    }
+    val isVideoBackground = remember(backgroundUri) {
+        backgroundUri?.let { context.contentResolver.getType(it)?.startsWith("video/") == true } == true
+    }
+    val backgroundPlayer = remember(backgroundUri, isVideoBackground) {
+        if (backgroundUri != null && isVideoBackground) {
+            ExoPlayer.Builder(context).build().apply {
+                setMediaItem(MediaItem.fromUri(backgroundUri!!))
+                repeatMode = Player.REPEAT_MODE_ONE
+                volume = 0f
+                prepare()
+                playWhenReady = true
+            }
+        } else null
+    }
+    DisposableEffect(backgroundPlayer) {
+        onDispose { backgroundPlayer?.release() }
+    }
     var installing by remember { mutableStateOf(false) }
     var rootfsInstalled by remember { mutableStateOf(RootfsInstaller.isInstalled(context)) }
     var prootInstalled by remember { mutableStateOf(ProotInstaller.isInstalled(context)) }
@@ -161,6 +204,25 @@ private fun ArchDroidApp() {
                         }
                     }
             ) {
+                if (backgroundUri != null) {
+                    if (isVideoBackground && backgroundPlayer != null) {
+                        AndroidView(
+                            factory = { viewContext -> PlayerView(viewContext).apply {
+                                player = backgroundPlayer
+                                useController = false
+                                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                            } },
+                            update = { it.player = backgroundPlayer },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        AsyncImage(
+                            model = backgroundUri, imageLoader = gifImageLoader,
+                            contentDescription = "Terminal background", contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
                 Text(
                     AnsiParser.parse(output),
                     color = Color(0xFFE0E0E0),
@@ -234,8 +296,10 @@ private fun ArchDroidApp() {
                         Text("Font size: ${fontSize.toInt()} sp")
                         Slider(value = fontSize, onValueChange = { fontSize = it }, valueRange = 6f..72f)
                         Spacer(Modifier.height(8.dp))
-                        Text("Background media (image/video/GIF) is not wired in this build yet.", fontSize = 12.sp)
-                        Text("Close current tab: use the tab menu in a later UI pass.", fontSize = 12.sp)
+                        Text("Background media", fontSize = 13.sp)
+                        TextButton(onClick = { backgroundPicker.launch(arrayOf("image/*", "video/*")) }) { Text("Choose image / GIF / video") }
+                        TextButton(onClick = { backgroundUri = null; preferences.edit().remove("background_uri").apply() }, enabled = backgroundUri != null) { Text("Clear background") }
+                        Text("Media access is granted to the selected file only.", fontSize = 11.sp)
                     }
                 },
                 confirmButton = { TextButton(onClick = { showSettings = false }) { Text("Done") } }
