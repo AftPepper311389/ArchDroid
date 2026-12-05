@@ -36,7 +36,6 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@Composable
 private fun createArchSession(context: android.content.Context, useArch: Boolean): ShellSession {
     val command = if (useArch) ProotInstaller.command(context) else listOf("/system/bin/sh")
     val env = if (useArch) ProotInstaller.environment(context) else mapOf(
@@ -90,7 +89,7 @@ private fun ArchDroidApp() {
                 IconButton(onClick = {
                     val id = nextId++
                     tabs = tabs + TerminalTab(id, "Session $id")
-                    sessions[id] = ShellSession(context.filesDir.absolutePath)
+                    sessions[id] = createArchSession(context, rootfsInstalled && prootInstalled)
                     selected = id
                 }) { Text("+", fontSize = 22.sp) }
                 IconButton(onClick = { showSettings = true }) { Text("⚙", fontSize = 19.sp) }
