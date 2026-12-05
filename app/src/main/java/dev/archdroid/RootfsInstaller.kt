@@ -129,7 +129,7 @@ object RootfsInstaller {
                                     else -> {
                                         // Character/block devices and FIFOs are supplied by bind-mounted /dev.
                                         skippedSpecial++
-                                        report("[WARN] Skipping unsupported special tar entry: ${entry.name} type=${entry.linkFlag}")
+                                        report("[WARN] Skipping unsupported special tar entry: ${entry.name} tarType=special")
                                     }
                                 }
                                 entries++
