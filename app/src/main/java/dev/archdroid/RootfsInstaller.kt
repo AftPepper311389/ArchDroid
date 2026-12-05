@@ -25,7 +25,7 @@ import java.security.MessageDigest
  */
 object RootfsInstaller {
     private const val TAG = "ArchDroid.Rootfs"
-    private const val ARCHIVE = "archlinuxarm-aarch64-latest.tar.gz"
+    private const val ARCHIVE = "archlinuxarm-aarch64-latest.tar"
     private const val CHECKSUM = "rootfs.sha256"
 
     data class Result(val installed: Boolean, val message: String)
