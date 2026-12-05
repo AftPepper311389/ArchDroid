@@ -1,6 +1,5 @@
 package dev.archdroid
 
-import java.io.BufferedReader
 import java.io.BufferedWriter
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
@@ -9,12 +8,16 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-class ShellSession(private val workingDirectory: String) {
+class ShellSession(
+    private val workingDirectory: String,
+    private val command: List<String>,
+    private val shellEnvironment: Map<String, String>
+) {
     private val executor = Executors.newSingleThreadExecutor()
     private val alive = AtomicBoolean(true)
     private var process: Process? = null
     private var writer: BufferedWriter? = null
-    private val _output = MutableStateFlow("ArchDroid Android shell\n")
+    private val _output = MutableStateFlow("ArchDroid session starting…\n")
     val output = _output.asStateFlow()
 
     init { startShell() }
@@ -23,15 +26,12 @@ class ShellSession(private val workingDirectory: String) {
     private fun startShell() {
         if (!alive.get()) return
         try {
-            val shell = ProcessBuilder("/system/bin/sh")
+            val builder = ProcessBuilder(command)
                 .directory(java.io.File(workingDirectory))
                 .redirectErrorStream(true)
-                .apply {
-                    environment()["HOME"] = workingDirectory
-                    environment()["TERM"] = "xterm-256color"
-                    environment()["PATH"] = "/system/bin:/system/xbin"
-                }
-                .start()
+            builder.environment().clear()
+            builder.environment().putAll(shellEnvironment)
+            val shell = builder.start()
             process = shell
             writer = BufferedWriter(OutputStreamWriter(shell.outputStream))
             executor.execute {
@@ -50,20 +50,16 @@ class ShellSession(private val workingDirectory: String) {
                 if (alive.get()) append("[shell process exited]\n")
             }
         } catch (t: Throwable) {
-            append("[unable to start Android shell: ${t.message}]\n")
+            append("[unable to start Arch shell: ${t.message}]\n")
         }
     }
 
     @Synchronized
     fun execute(command: String) {
         if (command.isBlank() || !alive.get()) return
-        append("$ $command\n")
         try {
-            writer?.apply {
-                write(command)
-                newLine()
-                flush()
-            } ?: append("[shell is not available]\n")
+            writer?.apply { write(command); newLine(); flush() }
+                ?: append("[shell is not available]\n")
         } catch (t: Throwable) {
             append("[command write failed: ${t.message}]\n")
         }
@@ -72,15 +68,13 @@ class ShellSession(private val workingDirectory: String) {
     @Synchronized
     fun sendControl(value: String) {
         if (!alive.get()) return
-        try {
-            writer?.apply { write(value); flush() }
-        } catch (_: Throwable) { }
+        try { writer?.apply { write(value); flush() } } catch (_: Throwable) { }
     }
 
     @Synchronized
     fun interrupt() {
         process?.destroy()
-        append("^C\n[Android shell interrupted]\n")
+        append("^C\n[session interrupted]\n")
         startShell()
     }
 
