@@ -36,10 +36,12 @@ class ShellSession(private val workingDirectory: String) {
             writer = BufferedWriter(OutputStreamWriter(shell.outputStream))
             executor.execute {
                 try {
-                    BufferedReader(InputStreamReader(shell.inputStream)).use { reader ->
+                    InputStreamReader(shell.inputStream).use { reader ->
+                        val buffer = CharArray(4096)
                         while (alive.get()) {
-                            val line = reader.readLine() ?: break
-                            append(line + "\n")
+                            val count = reader.read(buffer, 0, buffer.size)
+                            if (count < 0) break
+                            if (count > 0) append(String(buffer, 0, count))
                         }
                     }
                 } catch (t: Throwable) {
