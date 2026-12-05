@@ -4,12 +4,14 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -18,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -56,143 +59,187 @@ private fun ArchDroidApp() {
     var fontSize by remember { mutableFloatStateOf(14f) }
     var command by remember { mutableStateOf("") }
     var showSettings by remember { mutableStateOf(false) }
-    var installRunning by remember { mutableStateOf(false) }
-    var installMessage by remember { mutableStateOf("") }
-    var installProgress by remember { mutableIntStateOf(0) }
+    var installing by remember { mutableStateOf(false) }
     var rootfsInstalled by remember { mutableStateOf(RootfsInstaller.isInstalled(context)) }
     var prootInstalled by remember { mutableStateOf(ProotInstaller.isInstalled(context)) }
     val sessions = remember { mutableStateMapOf<Int, ShellSession>() }
     val session = sessions[selected]
-    val fallbackOutput = remember { MutableStateFlow("Starting shell…\\n") }
+    val fallbackOutput = remember { MutableStateFlow("[INFO] Starting ArchDroid…\n") }
     val outputFlow = session?.output ?: fallbackOutput.asStateFlow()
     val output by outputFlow.collectAsState()
+    val terminalScroll = rememberScrollState()
+
+    fun terminalLog(line: String) {
+        sessions.values.forEach { it.appendSystemMessage(line) }
+        if (sessions.isEmpty()) fallbackOutput.value += line.trimEnd() + "\n"
+    }
+
+    fun runCommand() {
+        val line = command
+        if (line.isNotBlank()) {
+            session?.execute(line)
+            command = ""
+        }
+    }
 
     LaunchedEffect(Unit) {
         sessions[1] = createArchSession(context, rootfsInstalled && prootInstalled)
+        if (!rootfsInstalled || !prootInstalled) {
+            installing = true
+            terminalLog("[INFO] First-run environment setup started")
+            if (!rootfsInstalled) {
+                val result = RootfsInstaller.install(context) { message, _ -> terminalLog(message) }
+                rootfsInstalled = result.installed
+                if (!result.installed) terminalLog("[ERROR] Rootfs setup stopped: ${result.message}")
+            }
+            if (rootfsInstalled && !prootInstalled) {
+                terminalLog("[INFO] Installing PRoot runtime")
+                val result = ProotInstaller.install(context)
+                prootInstalled = result.installed
+                terminalLog(if (result.installed) "[INFO] PRoot runtime installed" else "[ERROR] PRoot setup failed: ${result.message}")
+            }
+            if (rootfsInstalled && prootInstalled) {
+                sessions.values.forEach { it.close() }
+                sessions.keys.toList().forEach { id -> sessions[id] = createArchSession(context, true) }
+                terminalLog("[INFO] Arch Linux ARM is ready")
+            } else {
+                terminalLog("[ERROR] Linux environment is not ready; inspect Logcat tag ArchDroid.Rootfs")
+            }
+            installing = false
+        } else {
+            terminalLog("[INFO] Arch Linux ARM environment detected")
+        }
     }
+
+    LaunchedEffect(output) {
+        terminalScroll.animateScrollTo(terminalScroll.maxValue)
+    }
+
     DisposableEffect(Unit) {
         onDispose { sessions.values.forEach { it.close() }; sessions.clear() }
     }
 
     MaterialTheme(colorScheme = darkColorScheme()) {
-        Column(Modifier.fillMaxSize().background(Color(0xFF101318)).imePadding()) {
-            Row(Modifier.fillMaxWidth().background(Color(0xFF1B2028)).padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(
+            Modifier.fillMaxSize().background(Color.Black).imePadding()
+        ) {
+            // Minimal tab strip only.
+            Row(
+                Modifier.fillMaxWidth().background(Color(0xFF080808)).padding(horizontal = 5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
                     tabs.forEach { tab ->
-                        TextButton(onClick = { selected = tab.id },
-                            colors = ButtonDefaults.textButtonColors(contentColor = if (selected == tab.id) Color(0xFF8CC8FF) else Color.LightGray)) {
-                            Text(tab.title)
-                        }
+                        Text(
+                            tab.title,
+                            color = if (selected == tab.id) Color.White else Color(0xFF888888),
+                            fontSize = 13.sp,
+                            modifier = Modifier.clickable { selected = tab.id }.padding(horizontal = 9.dp, vertical = 10.dp)
+                        )
                     }
                 }
-                IconButton(onClick = {
-                    val id = nextId++
-                    tabs = tabs + TerminalTab(id, "Session $id")
-                    sessions[id] = createArchSession(context, rootfsInstalled && prootInstalled)
-                    selected = id
-                }) { Text("+", fontSize = 22.sp) }
-                IconButton(onClick = { showSettings = true }) { Text("⚙", fontSize = 19.sp) }
+                Text("+", color = Color(0xFFBBBBBB), fontSize = 23.sp,
+                    modifier = Modifier.clickable {
+                        val id = nextId++
+                        tabs = tabs + TerminalTab(id, "Session $id")
+                        sessions[id] = createArchSession(context, rootfsInstalled && prootInstalled)
+                        selected = id
+                    }.padding(horizontal = 10.dp, vertical = 5.dp))
+                Text("⚙", color = Color(0xFFBBBBBB), fontSize = 18.sp,
+                    modifier = Modifier.clickable { showSettings = true }.padding(horizontal = 8.dp, vertical = 8.dp))
             }
 
-            if (!rootfsInstalled) {
-                Column(Modifier.fillMaxWidth().background(Color(0xFF252D38)).padding(12.dp)) {
-                    Text("Arch Linux ARM rootfs is bundled in this APK.", color = Color.White)
-                    Text("Install it into private app storage before using the Linux environment.", color = Color.LightGray, fontSize = 12.sp)
-                    Spacer(Modifier.height(8.dp))
-                    Button(enabled = !installRunning, onClick = {
-                        installRunning = true
-                        installMessage = "Preparing extraction…"
-                        scope.launch {
-                            val result = RootfsInstaller.install(context) { message, percent ->
-                                installMessage = message
-                                installProgress = percent
+            // Terminal canvas: edge-to-edge, pure black by default.
+            Box(
+                Modifier.weight(1f).fillMaxWidth()
+                    .pointerInput(Unit) {
+                        detectTransformGestures { _, _, zoom, _ ->
+                            fontSize = (fontSize * zoom).coerceIn(6f, 72f)
+                        }
+                    }
+            ) {
+                Text(
+                    AnsiParser.parse(output),
+                    color = Color(0xFFE0E0E0),
+                    fontSize = fontSize.sp,
+                    lineHeight = (fontSize * 1.3f).sp,
+                    modifier = Modifier.fillMaxSize().verticalScroll(terminalScroll).padding(horizontal = 3.dp, vertical = 2.dp)
+                )
+            }
+
+            // Plain-text shortcut row; no button surfaces or opaque background.
+            Row(
+                Modifier.fillMaxWidth().background(Color.Transparent).padding(horizontal = 4.dp, vertical = 3.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val keys = listOf("ESC", "TAB", "CTRL-C", "↑", "↓", "←", "→")
+                keys.forEach { key ->
+                    Text(
+                        key, color = Color(0xFFAAAAAA), fontSize = 12.sp,
+                        modifier = Modifier.clickable {
+                            when (key) {
+                                "ESC" -> session?.sendControl("\u001B")
+                                "TAB" -> session?.sendControl("\t")
+                                "CTRL-C" -> session?.interrupt()
+                                "↑" -> session?.sendControl("\u001B[A")
+                                "↓" -> session?.sendControl("\u001B[B")
+                                "←" -> session?.sendControl("\u001B[D")
+                                "→" -> session?.sendControl("\u001B[C")
                             }
-                            rootfsInstalled = result.installed
-                            if (result.installed) {
-                                installMessage = "Installing PRoot runtime…"
-                                val runtime = ProotInstaller.install(context)
-                                prootInstalled = runtime.installed
-                                installMessage = if (runtime.installed) "Arch Linux ARM is ready" else runtime.message
-                            } else {
-                                installMessage = result.message
-                            }
-                            sessions.remove(selected)?.close()
-                            sessions[selected] = createArchSession(context, rootfsInstalled && prootInstalled)
-                            installRunning = false
-                        }
-                    }) { Text(if (installRunning) "Installing…" else "Install Arch rootfs") }
-                    if (installRunning) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    if (installMessage.isNotBlank()) Text(installMessage, color = Color(0xFFB9C7D8), fontSize = 12.sp)
-                }
-            } else {
-                Text(if (prootInstalled) "Arch Linux ARM · PRoot runtime" else "Arch rootfs installed · PRoot runtime missing",
-                    modifier = Modifier.fillMaxWidth().background(Color(0xFF202832)).padding(horizontal = 12.dp, vertical = 5.dp),
-                    color = if (prootInstalled) Color(0xFF8FD6A5) else Color(0xFFFFD27A), fontSize = 11.sp)
-                if (!prootInstalled) {
-                    Button(onClick = {
-                        installRunning = true
-                        scope.launch {
-                            val result = ProotInstaller.install(context)
-                            prootInstalled = result.installed
-                            installMessage = result.message
-                            sessions.remove(selected)?.close()
-                            sessions[selected] = createArchSession(context, rootfsInstalled && prootInstalled)
-                            installRunning = false
-                        }
-                    }, enabled = !installRunning, modifier = Modifier.padding(horizontal = 12.dp)) {
-                        Text("Install PRoot runtime")
-                    }
+                        }.padding(horizontal = 5.dp, vertical = 5.dp)
+                    )
                 }
             }
 
-            Box(Modifier.weight(1f).fillMaxWidth()
-                .pointerInput(Unit) { detectTransformGestures { _, _, zoom, _ -> fontSize = (fontSize * zoom).coerceIn(6f, 72f) } }
-                .padding(12.dp)) {
-                Text(AnsiParser.parse(output), fontSize = fontSize.sp, lineHeight = (fontSize * 1.35f).sp, modifier = Modifier.verticalScroll(rememberScrollState()))
-            }
-
-            Row(Modifier.fillMaxWidth().background(Color(0xFF202832)).padding(horizontal = 2.dp, vertical = 2.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly) {
-                listOf("ESC", "TAB", "CTRL-C", "↑", "↓", "←", "→").forEach { key ->
-                    TextButton(onClick = {
-                        when (key) {
-                            "ESC" -> session?.sendControl("\u001B")
-                            "TAB" -> session?.sendControl("\t")
-                            "CTRL-C" -> session?.interrupt()
-                            "↑" -> session?.sendControl("\u001B[A")
-                            "↓" -> session?.sendControl("\u001B[B")
-                            "←" -> session?.sendControl("\u001B[D")
-                            "→" -> session?.sendControl("\u001B[C")
-                        }
-                    }, contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp)) {
-                        Text(key, color = Color(0xFFB9C7D8), fontSize = 11.sp)
-                    }
-                }
-            }
-            Row(Modifier.fillMaxWidth().background(Color(0xFF171C23)).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                BasicTextField(value = command, onValueChange = { command = it }, modifier = Modifier.weight(1f).padding(10.dp),
+            // Single-line terminal input. IME Enter sends the command; no Run button.
+            Row(
+                Modifier.fillMaxWidth().background(Color(0xFF050505)).padding(horizontal = 8.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("$", color = Color(0xFF7BCB8A), fontSize = 15.sp, modifier = Modifier.padding(end = 8.dp))
+                BasicTextField(
+                    value = command,
+                    onValueChange = { command = it },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
                     textStyle = TextStyle(color = Color.White, fontSize = 15.sp),
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None),
-                    decorationBox = { inner -> Box { if (command.isEmpty()) Text("Enter command", color = Color.Gray); inner() } })
-                Button(onClick = {
-                    session?.execute(command)
-                    command = ""
-                }, enabled = command.isNotBlank()) { Text("Run") }
-            }
-            Row(Modifier.fillMaxWidth().background(Color(0xFF171C23)), horizontalArrangement = Arrangement.End) {
-                TextButton(enabled = tabs.size > 1, onClick = {
-                    sessions.remove(selected)?.close()
-                    tabs = tabs.filterNot { it.id == selected }
-                    selected = tabs.first().id
-                }) { Text("Close tab", color = Color(0xFFFF9A9A)) }
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.None,
+                        imeAction = ImeAction.Send
+                    ),
+                    keyboardActions = KeyboardActions(onSend = { runCommand() }),
+                    decorationBox = { inner ->
+                        Box {
+                            if (command.isEmpty()) Text(
+                                if (installing) "Setting up Arch Linux ARM…" else "Enter command",
+                                color = Color(0xFF666666), fontSize = 15.sp
+                            )
+                            inner()
+                        }
+                    }
+                )
             }
         }
 
         if (showSettings) {
-            AlertDialog(onDismissRequest = { showSettings = false }, title = { Text("Terminal appearance") },
-                text = { Column { Text("Font size: ${fontSize.toInt()} sp"); Slider(value = fontSize, onValueChange = { fontSize = it }, valueRange = 6f..72f) } },
-                confirmButton = { TextButton(onClick = { showSettings = false }) { Text("Done") } })
+            AlertDialog(
+                onDismissRequest = { showSettings = false },
+                title = { Text("Terminal settings") },
+                text = {
+                    Column {
+                        Text("Font size: ${fontSize.toInt()} sp")
+                        Slider(value = fontSize, onValueChange = { fontSize = it }, valueRange = 6f..72f)
+                        Spacer(Modifier.height(8.dp))
+                        Text("Background media (image/video/GIF) is not wired in this build yet.", fontSize = 12.sp)
+                        Text("Close current tab: use the tab menu in a later UI pass.", fontSize = 12.sp)
+                    }
+                },
+                confirmButton = { TextButton(onClick = { showSettings = false }) { Text("Done") } }
+            )
         }
     }
 }
