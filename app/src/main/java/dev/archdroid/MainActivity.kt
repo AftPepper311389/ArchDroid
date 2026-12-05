@@ -125,7 +125,7 @@ private fun ArchDroidApp() {
         val line = command
         if (line.isNotBlank()) {
             val pty = ptySessions[selected]
-            if (pty != null && pty.isRunning()) pty.write((line + "\n").toByteArray(Charsets.UTF_8)) else session?.execute(line)
+            if (pty != null && pty.isRunning()) (line + "\n").toByteArray(Charsets.UTF_8).let { pty.write(it, 0, it.size) } else session?.execute(line)
             command = ""
         }
     }
