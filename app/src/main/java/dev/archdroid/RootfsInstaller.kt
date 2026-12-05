@@ -60,7 +60,14 @@ object RootfsInstaller {
                                     } else if (entry.isFile) {
                                         Files.createDirectories(targetPath.parent)
                                         FileOutputStream(targetPath.toFile()).use { out ->
-                                            tar.copyTo(out, 256 * 1024)
+                                            val buffer = ByteArray(128 * 1024)
+                                            var remaining = entry.size
+                                            while (remaining > 0) {
+                                                val count = tar.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+                                                if (count < 0) error("Unexpected end of archive at ${entry.name}")
+                                                out.write(buffer, 0, count)
+                                                remaining -= count
+                                            }
                                         }
                                         try {
                                             val permissions = mutableSetOf<PosixFilePermission>()
