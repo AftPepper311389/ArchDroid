@@ -22,7 +22,7 @@ android {
     }
     buildFeatures { compose = true }
     // Rootfs is already gzip-compressed; avoid a second 800 MB compression pass.
-    androidResources { noCompress += "gz" }
+    androidResources { noCompress += listOf("gz", "tar") }
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
 }
 dependencies {
