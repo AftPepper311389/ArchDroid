@@ -66,6 +66,16 @@ jobs:
           printf 'source=https://github.com/green-green-avk/build-proot-android\ncommit=01f83b8841358450c78333d1b33ab30d4943bec4\nversion=PRoot 0.15\n' > app/src/main/assets/proot-manifest.txt
       - name: Build debug APK
         run: gradle --no-daemon :app:assembleDebug
+      - name: Verify rootfs assets are inside APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="$(find app/build/outputs/apk/debug -maxdepth 1 -name "*.apk" -print -quit)"
+          test -n "$APK"
+          unzip -l "$APK" | grep -F "assets/archlinuxarm-aarch64-latest.tar.gz"
+          unzip -l "$APK" | grep -F "assets/rootfs.sha256"
+          unzip -l "$APK" | grep -F "assets/proot-android-aarch64.tar.gz"
+          echo "Verified packaged APK: $APK"
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
