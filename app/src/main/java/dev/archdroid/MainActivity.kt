@@ -8,6 +8,7 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
@@ -113,7 +114,7 @@ private fun ArchDroidApp() {
             Box(Modifier.weight(1f).fillMaxWidth()
                 .pointerInput(Unit) { detectTransformGestures { _, _, zoom, _ -> fontSize = (fontSize * zoom).coerceIn(6f, 72f) } }
                 .padding(12.dp)) {
-                Text(output, color = Color(0xFFE0E6ED), fontSize = fontSize.sp, lineHeight = (fontSize * 1.35f).sp)
+                Text(AnsiParser.parse(output), fontSize = fontSize.sp, lineHeight = (fontSize * 1.35f).sp, modifier = Modifier.verticalScroll(rememberScrollState()))
             }
 
             Row(Modifier.fillMaxWidth().background(Color(0xFF202832)).padding(horizontal = 2.dp, vertical = 2.dp),
