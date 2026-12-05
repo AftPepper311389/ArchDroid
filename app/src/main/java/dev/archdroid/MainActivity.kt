@@ -56,7 +56,7 @@ class MainActivity : ComponentActivity() {
 }
 
 private fun createArchSession(context: android.content.Context, useArch: Boolean): ShellSession {
-    val command = if (useArch) ProotInstaller.command(context) else listOf("/system/bin/sh")
+    val command = if (useArch) ProotInstaller.command(context) else listOf("/system/bin/false")
     val env = if (useArch) ProotInstaller.environment(context) else mapOf(
         "HOME" to context.filesDir.absolutePath,
         "TERM" to "xterm-256color",
