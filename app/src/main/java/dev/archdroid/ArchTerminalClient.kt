@@ -15,7 +15,7 @@ import com.termux.view.TerminalViewClient
 class ArchTerminalClient : TerminalSessionClient, TerminalViewClient {
     override fun onTextChanged(changedSession: TerminalSession) {}
     override fun onTitleChanged(changedSession: TerminalSession) {}
-    override fun onSessionFinished(finishedSession: TerminalSession) { Log.i("ArchDroid.PTY", "PTY exited: ${finishedSession.exitStatus}") }
+    override fun onSessionFinished(finishedSession: TerminalSession) { Log.i("ArchDroid.PTY", "PTY exited: ${finishedSession.getExitStatus()}") }
     override fun onCopyTextToClipboard(session: TerminalSession, text: String) {}
     override fun onPasteTextFromClipboard(session: TerminalSession?) {}
     override fun onBell(session: TerminalSession) {}
