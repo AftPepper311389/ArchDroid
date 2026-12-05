@@ -1,0 +1,49 @@
+name: Android CI
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - '**.kt'
+      - '**.kts'
+      - 'app/src/**'
+      - '.github/workflows/android.yml'
+      - 'scripts/**'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Download and verify current Arch Linux ARM AArch64 rootfs
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p app/src/main/assets
+          URL="http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz"
+          curl --fail --location --retry 5 --retry-all-errors "$URL" -o /tmp/arch-rootfs.tar.gz
+          curl --fail --location --retry 5 --retry-all-errors "${URL}.sig" -o /tmp/arch-rootfs.tar.gz.sig
+          gpg --batch --keyserver hkps://keyserver.ubuntu.com --recv-keys 68B3537F39A313B3E574D06777193F152BDBE6A6
+          gpg --batch --verify /tmp/arch-rootfs.tar.gz.sig /tmp/arch-rootfs.tar.gz
+          sha256sum /tmp/arch-rootfs.tar.gz | tee app/src/main/assets/rootfs.sha256
+          printf 'source=%s\nbuilt_at=%s\n' "$URL" "$(date -u +%FT%TZ)" > app/src/main/assets/rootfs-manifest.txt
+          mv /tmp/arch-rootfs.tar.gz app/src/main/assets/archlinuxarm-aarch64-latest.tar.gz
+      - name: Build debug APK
+        run: gradle --no-daemon :app:assembleDebug
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ArchDroid-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
