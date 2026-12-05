@@ -88,7 +88,7 @@ private fun ArchDroidApp() {
             installing = true
             terminalLog("[INFO] First-run environment setup started")
             if (!rootfsInstalled) {
-                val result = RootfsInstaller.install(context) { message, _ -> terminalLog(message) }
+                val result = RootfsInstaller.install(context) { message, _ -> scope.launch { terminalLog(message) } }
                 rootfsInstalled = result.installed
                 if (!result.installed) terminalLog("[ERROR] Rootfs setup stopped: ${result.message}")
             }
