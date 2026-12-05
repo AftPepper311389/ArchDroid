@@ -168,6 +168,23 @@ private fun ArchDroidApp() {
         }
     }
 
+    LaunchedEffect(rootfsInstalled, prootInstalled, selected) {
+        if (rootfsInstalled && prootInstalled && ptySessions[selected] == null) {
+            val client = ArchTerminalClient()
+            val argv = ProotInstaller.command(context)
+            val env = ProotInstaller.environment(context).map { (k, v) -> "$k=$v" }.toTypedArray()
+            ptyClients[selected] = client
+            ptySessions[selected] = TerminalSession(
+                argv.first(),
+                context.filesDir.absolutePath,
+                argv.drop(1).toTypedArray(),
+                env,
+                2000,
+                client
+            )
+        }
+    }
+
     LaunchedEffect(output) {
         terminalScroll.animateScrollTo(terminalScroll.maxValue)
     }
