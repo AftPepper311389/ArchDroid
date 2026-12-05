@@ -49,7 +49,9 @@ private fun ArchDroidApp() {
     var rootfsInstalled by remember { mutableStateOf(RootfsInstaller.isInstalled(context)) }
     val sessions = remember { mutableStateMapOf<Int, ShellSession>() }
     val session = sessions[selected]
-    val output by (session?.output ?: remember { kotlinx.coroutines.flow.MutableStateFlow("Starting shell…\n") }.asStateFlow()).collectAsState()
+    val fallbackOutput = remember { MutableStateFlow("Starting shell…\\n") }
+    val outputFlow = session?.output ?: fallbackOutput.asStateFlow()
+    val output by outputFlow.collectAsState()
 
     LaunchedEffect(Unit) {
         sessions[1] = ShellSession(context.filesDir.absolutePath)
